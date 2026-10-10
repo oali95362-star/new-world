@@ -57,49 +57,62 @@ jobs:
 
           Write-Host 'RDP configured with NLA enabled.'
 
-      - name: Create Restricted RDP Account
+      - name: Create or Repair RDP Account
         shell: pwsh
         env:
           RDP_PASSWORD: ${{ secrets.RDP_PASSWORD }}
         run: |
           $ErrorActionPreference = 'Stop'
+          $username = 'RDP'
 
           if ([string]::IsNullOrWhiteSpace($env:RDP_PASSWORD)) {
-            throw 'Configure the RDP_PASSWORD repository secret.'
+            throw 'RDP_PASSWORD repository secret is missing or unavailable.'
           }
 
-          $securePassword = ConvertTo-SecureString `
-            $env:RDP_PASSWORD -AsPlainText -Force
-
-          $user = Get-LocalUser -Name $env:RDP_USERNAME `
-            -ErrorAction SilentlyContinue
+          # Create the local account if absent; otherwise reset its password.
+          $securePassword = ConvertTo-SecureString $env:RDP_PASSWORD -AsPlainText -Force
+          $user = Get-LocalUser -Name $username -ErrorAction SilentlyContinue
 
           if ($null -eq $user) {
-            New-LocalUser `
-              -Name $env:RDP_USERNAME `
-              -Password $securePassword `
-              -Description 'Restricted remote desktop account' `
-              -AccountNeverExpires
+            New-LocalUser -Name $username -Password $securePassword -Description 'Restricted Remote Desktop account' -AccountNeverExpires | Out-Null
+            Write-Host 'Created local RDP account.'
           }
           else {
-            Set-LocalUser `
-              -Name $env:RDP_USERNAME `
-              -Password $securePassword
+            Set-LocalUser -Name $username -Password $securePassword
+            Write-Host 'Updated password for existing local RDP account.'
           }
 
-          # Grant remote desktop access without administrator privileges.
-          $rdpGroup = Get-LocalGroup -SID 'S-1-5-32-555'
+          Enable-LocalUser -Name $username
 
-          $isMember = Get-LocalGroupMember -Group $rdpGroup |
-            Where-Object { $_.Name -eq "$env:COMPUTERNAME\$env:RDP_USERNAME" }
+          # Add the account to the built-in Remote Desktop Users group by SID.
+          $rdpGroup = Get-LocalGroup -SID 'S-1-5-32-555'
+          $expectedMember = "$env:COMPUTERNAME\$username"
+          $members = @(Get-LocalGroupMember -Group $rdpGroup -ErrorAction Stop)
+          $isMember = $members | Where-Object {
+            $_.Name -ieq $expectedMember -or $_.Name -ieq $username
+          }
 
           if (-not $isMember) {
-            Add-LocalGroupMember `
-              -Group $rdpGroup `
-              -Member $env:RDP_USERNAME
+            Add-LocalGroupMember -Group $rdpGroup -Member $username
           }
 
-          Write-Host 'RDP account configured.'
+          # Verify account and membership without printing credentials.
+          $verifiedUser = Get-LocalUser -Name $username
+          if (-not $verifiedUser.Enabled) {
+            throw 'RDP account exists but is disabled.'
+          }
+
+          $verifiedMembers = @(Get-LocalGroupMember -Group $rdpGroup)
+          $verifiedMembership = $verifiedMembers | Where-Object {
+            $_.Name -ieq $expectedMember -or $_.Name -ieq $username
+          }
+
+          if (-not $verifiedMembership) {
+            throw 'RDP account was not added to Remote Desktop Users.'
+          }
+
+          Write-Host 'RDP account is enabled and membership is verified.'
+          Write-Host 'Sign in using .\RDP and the RDP_PASSWORD secret value.'
 
       - name: Install Tailscale
         shell: pwsh
@@ -227,7 +240,7 @@ jobs:
           Write-Host '===== RDP CONNECTION ====='
           Write-Host "Address:   $env:TAILSCALE_IP"
           Write-Host 'Port:      3389'
-          Write-Host "Username:  $env:RDP_USERNAME"
+          Write-Host "Username:  .\RDP (local account)"
           Write-Host 'Password:  Use your configured GitHub secret'
           Write-Host 'Security:  NLA enabled'
           Write-Host '=========================='
