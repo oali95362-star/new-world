@@ -27,7 +27,7 @@ API health: http://localhost:8080/api/health
 ## Production build
 
 ```bash
-npm ci
+npm install
 npm run build
 npm start
 ```
