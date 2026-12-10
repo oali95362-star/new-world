@@ -1,6 +1,7 @@
 import express from "express";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { getPublicProviderRegistry } from "./providers/registry.js";
 
 const app = express();
 const port = Number(process.env.PORT ?? 8080);
@@ -25,7 +26,18 @@ app.get("/api/status", (_req, res) => {
     status: "ready",
     agentEngine: "not-configured",
     aiProvider: process.env.OPENROUTER_API_KEY ? "configured" : "not-configured",
-    localInference: "not-configured"
+    localInference: "not-configured",
+    providerRegistry: "available"
+  });
+});
+
+// Read-only registry. This does not send prompts or make inference requests.
+app.get("/api/providers", (_req, res) => {
+  res.setHeader("Cache-Control", "public, max-age=60");
+  res.json({
+    mode: "registry-only",
+    checkedAt: null,
+    providers: getPublicProviderRegistry()
   });
 });
 
